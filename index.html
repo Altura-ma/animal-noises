@@ -1,0 +1,173 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#091512"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="192.png"><title>Faune Live</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:760px;background:#091512;color:#f6fff6;font:17px/1.4 system-ui}main{height:100dvh;min-height:590px;display:flex;flex-direction:column;gap:14px;padding:max(15px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom))}
+header,nav,.row{display:flex;align-items:center;gap:10px;justify-content:space-between}strong{font-size:22px;letter-spacing:-.7px}em,b{color:#bcfa70;font-style:normal}button,select,input{font:inherit;color:inherit;min-height:48px;border:0;border-radius:16px;background:#20332e;padding:10px;accent-color:#bcfa70;max-width:100%}button{font-weight:650;cursor:pointer;touch-action:manipulation}nav button{flex:1;background:none;padding:4px;font-size:16px}button:disabled{opacity:.55}#listen,#reply{flex:1;min-height:68px;font-size:20px;background:#bcfa70;color:#092119}#reply{background:#a5eae0}#plot{flex:1;position:relative;overflow:hidden;border:1px solid #335049;border-radius:22px;background:#0b201e}canvas,#grid{position:absolute;width:100%;height:100%;inset:0}#grid{background:repeating-linear-gradient(90deg,transparent 0 calc(20% - 1px),#baffee14 calc(20% - 1px) 20%);display:flex;flex-direction:column;justify-content:space-between;color:#c9e6de;font-size:16px}#grid span{border-top:1px solid #baffee20;padding-left:9px;text-shadow:1px 1px 3px black}#plot.full{position:fixed;inset:0;z-index:3;border-radius:0}#expand{position:absolute;right:9px;top:max(9px,env(safe-area-inset-top));font-size:24px;width:50px}#empty{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;width:75%}dialog{background:#10231f;color:inherit;border:1px solid #44645b;border-radius:24px;width:min(96%,600px);max-height:90dvh;padding:16px}dialog::backdrop{background:#000b}dialog header{position:sticky;top:-16px;background:#10231f;padding:10px 0;z-index:1}article{padding:16px 0;border-top:1px solid #456158;overflow-wrap:anywhere}input[type=range],select{width:100%}img{width:100%;height:70px;border-radius:10px}p{color:#c6dcd5}#msg{min-height:48px}#counter{color:#a5eae0}svg{vertical-align:middle}#source{background:#142924;text-align:left;width:100%}
+#animals{display:flex;gap:6px;padding:4px;background:#142924;border-radius:20px;overflow-x:auto;flex-shrink:0}
+#animals button{flex:1 0 auto;background:transparent;color:#d4e8df}
+#animals [aria-pressed=true]{background:#bcfa70;color:#092119}
+#plot{min-height:145px}#msg,#source{overflow-wrap:anywhere}
+@media(max-height:740px){main{gap:7px;padding-top:6px}#listen,#reply{min-height:54px}}
+@media(max-width:365px){main{padding-inline:8px}nav{gap:2px}nav button{font-size:15px}#reply,#listen{font-size:17px}}
+</style>
+<main><header><strong><svg width="40" height="44" viewBox="0 0 48 48"><path fill="#bcfa70" d="M3 47Q11 32 9 18A16 16 0 0 1 40 14L32 19Q35 33 19 34Z"/><path fill="#fa815a" d="M32 13Q49 12 43 27L32 20Z"/><circle cx="26" cy="12" r="3"/><path d="M10 19Q20 29 32 22" fill="none" stroke="#092119" stroke-width="3"/></svg> Faune <em>Live</em></strong><button onclick="show(3)" aria-label="Informations">ⓘ</button></header>
+<div id="animals" role="group" aria-label="Animal à écouter"></div>
+<div class="row"><b id="mode">○ Micro coupé</b><span id="counter">0 capture</span></div>
+<div id="plot"><canvas id="screen1" width="360" height="160"></canvas><div id="grid"><span>8 kHz</span><span>6</span><span>4</span><span>2</span><span>1</span></div><div id="empty"><svg width="150" height="80" id="wave"></svg><br>Prêt à écouter</div><button id="expand" aria-label="Agrandir ou réduire">⛶</button></div>
+<div id="msg" role="status">Touchez Écouter pour détecter les cris autour de vous.</div>
+<button id="source" onclick="show(0)">♫ Contact simulé ▾</button>
+<div class="row"><button id="listen">● Écouter</button><button id="reply">▶ Répondre</button></div>
+<nav><button onclick="show(0)">Bibliothèque</button><button onclick="show(1)">Journal</button><button onclick="show(2)">Réglages</button></nav></main>
+<dialog id="panel"><header><strong id="title1"></strong><button onclick="panel.close()">Fermer</button></header><div id="page"></div></dialog>
+<script>
+'use strict'
+const $=id=>document.getElementById(id),say=s=>$('msg').textContent=s
+for(let i=0;i<29;i++){let h=5+64*Math.sin(i*Math.PI/28)**2*(.25+.75*Math.cos(i*.72)**2);$('wave').innerHTML+='<rect fill="#bcfa70" x="'+(i*5)+'" y="'+(40-h/2)+'" width="3" height="'+h+'" rx="2"/>'}
+$('expand').onclick=()=>$('plot').classList.toggle('full')
+let db,clips=[],logs=[],session=Date.now(),chosen,ctx,stream,proc,an,parts=[],quiet=0,start=0,busy=false,trial,threshold=-40,volume=20,ready=false,playing
+const profiles={
+ perruche:{name:'Perruche',icon:'🦜',low:1000,high:8000,band:'1 à 8 kHz',scale:900,sample:'Contact simulé',
+ labels:['Cri de contact','Cri d’alarme','Cri de vol/groupe','Babillage','Inconnu'],
+ estimate:c=>c.hz<1300||c.hz>6000?4:c.sec>.72&&c.mod>400?3:c.sec<.32&&c.hz>3300?1:c.sec>.48?2:0,
+ synth(t,u){let z=2*Math.PI*(1900*t+1600*t*t-3400*t**3)+.6*Math.sin(160*t);return .55*Math.sin(Math.PI*u)**.6*(Math.sin(z)+.4*Math.sin(2*z))}},
+ chien:{name:'Chien',icon:'🐕',low:100,high:5000,band:'100 Hz à 5 kHz',scale:450,sample:'Aboiement simulé',
+ labels:['Aboiement','Grognement','Gémissement','Hurlement','Inconnu'],
+ estimate:c=>c.hz<110||c.hz>2600?4:c.hz<320&&c.sec>.45?1:c.sec>1.05&&c.mod<110?3:c.hz>850&&c.mod<230?2:c.sec<.85?0:4,
+ synth(t,u){let z=2*Math.PI*(380*t-220*t*t)+.25*Math.sin(180*t)
+ return Math.min(1,40*u)*(1-u)**1.7*(.4*Math.sin(z)+.28*Math.sin(2*z)+.15*Math.sin(3*z)+.15*(Math.random()*2-1))}}
+}
+let animal,profile,labels,archive=[],historyRows=[],filters=[],animation
+function remember(){try{localStorage.setItem('faune.active',animal);localStorage.setItem('faune.'+animal,JSON.stringify({threshold,volume}))}catch{}}
+function refresh(){
+ const matches=x=>(x.animal??'perruche')===animal
+ clips=archive.filter(matches);logs=historyRows.filter(matches);count()
+}
+function selectAnimal(key){
+ if(busy||key===animal)return
+ animal=key;profile=profiles[key];labels=profile.labels;chosen=null
+ let settings={}
+ try{settings=JSON.parse(localStorage.getItem('faune.'+key))||{}}catch{}
+ threshold=settings.threshold??-40;volume=settings.volume??20;remember()
+ for(let b of $('animals').children)b.setAttribute('aria-pressed',String(b.value===key))
+ $('source').textContent='♫ '+profile.sample+' ▾'
+ $('grid').replaceChildren()
+ for(let j=0;j<=4;j++){let v=profile.high-(profile.high-profile.low)*j/4,x=document.createElement('span')
+ x.textContent=v>=1000?(v/1000).toLocaleString('fr',{maximumFractionDigits:2})+(j?'':' kHz'):v+' Hz';$('grid').append(x)}
+ g.clearRect(0,0,360,160);parts=[];quiet=0
+ if(stream){filters[0].frequency.value=profile.low;filters[1].frequency.value=profile.high}
+ refresh();say(profile.name+' · '+profile.band+(stream?' · En écoute':' · Touchez Écouter'))
+}
+for(let [key,item] of Object.entries(profiles)){
+ let b=document.createElement('button');b.value=key;b.textContent=item.icon+' '+item.name
+ b.onclick=()=>selectAnimal(key);$('animals').append(b)
+}
+function lock(value){busy=value;for(let b of $('animals').children)b.disabled=value;$('reply').disabled=value}
+const request=indexedDB.open('krameri',1)
+request.onupgradeneeded=()=>['clips','logs','limits'].forEach(n=>request.result.createObjectStore(n,{keyPath:'id'}))
+function table(n){return db.transaction(n,'readwrite').objectStore(n)}
+function save(n,x){let s=table(n);s.put(x);s.transaction.onabort=()=>say('Échec de sauvegarde locale. Vérifiez le stockage.')}
+request.onerror=()=>say('Stockage local indisponible.')
+request.onsuccess=()=>{db=request.result;let r=table('clips').getAll();r.onsuccess=()=>{archive=r.result.reverse();refresh()};let l=table('logs').getAll();l.onsuccess=()=>{historyRows=l.result.reverse();refresh();ready=true}}
+function count(){$('counter').textContent=clips.length+' capture'+(clips.length>1?'s':'')}
+const g=$('screen1').getContext('2d'),freq=new Float32Array(512)
+let initial
+try{initial=localStorage.getItem('faune.active')}catch{}
+selectAnimal(Object.hasOwn(profiles,initial)?initial:'perruche')
+function color(v){v=Math.max(0,Math.min(1,(v+92)/65));return 'rgb('+[10+240*v**3,28+220*v,28+170*Math.sin(v*2.7)].map(Math.round)+')'}
+function paint(c,x,h,f,sr){for(let j=0;j<h;j++){c.fillStyle=color(f[Math.round((profile.high-(profile.high-profile.low)*j/(h-1))*1024/sr)]);c.fillRect(x,j,1,1)}}
+function tick(){if(!stream)return;an.getFloatFrequencyData(freq);g.drawImage(g.canvas,-1,0);paint(g,359,160,freq,ctx.sampleRate);animation=requestAnimationFrame(tick)}
+function features(frames,sr){
+let cv=document.createElement('canvas');cv.width=frames.length;cv.height=80;let peaks=[],mf=[0,0,0,0],hist=new Float64Array(512)
+frames.forEach((f,x)=>{paint(cv.getContext('2d'),x,80,f,sr);let p=Math.ceil(profile.low*1024/sr),m=new Float64Array(14)
+for(let i=p;i*sr/1024<=profile.high&&i<512;i++){let e=10**(f[i]/10),a=13*Math.log((700+i*sr/1024)/(700+profile.low))/Math.log((700+profile.high)/(700+profile.low)),j=Math.floor(a);m[j]+=e*(1-a+j);if(j<13)m[j+1]+=e*(a-j);hist[i]+=e;if(f[i]>f[p])p=i}
+peaks.push(p*sr/1024);mf.forEach((_,k)=>m.forEach((e,j)=>mf[k]+=Math.log(e+1e-12)*Math.cos(Math.PI*(j+.5)*(k+1)/14)/14/frames.length))})
+let hz=hist.indexOf(Math.max(...hist))*sr/1024,mod=peaks.reduce((s,v,i)=>s+Math.abs(v-(peaks[i-1]??v)),0)/frames.length
+return {thumb:cv.toDataURL(),hz,mod,mf}}
+function classify(c){
+let v=c.v=[c.hz/profile.scale,c.sec*2,c.mod/profile.scale,...c.mf.map(x=>x/2)],d=a=>Math.hypot(...v.map((x,i)=>x-a.v[i])),near=Infinity,learn=Infinity,example
+c.group=1+clips.reduce((n,a)=>Math.max(n,a.group),0)
+for(let a of clips){let z=d(a);if(z<near&&z<1.15){near=z;c.group=a.group}if(a.fixed&&z<learn){learn=z;example=a}}
+let k=profile.estimate(c)
+c.label=labels[k];c.conf='faible';if(learn<1){c.label=example.label;c.conf=learn<.45?'moyenne':'faible'}
+c.alarm=k===1||/alarm|grogn/i.test(c.label)}
+function finish(){
+let a=parts;parts=[];quiet=0;if(!a.length)return
+let sr=ctx.sampleRate,n=Math.min(sr*2,a.length*1024);if(n<sr*.2)return
+let pcm=new Float32Array(n);a.forEach(([p],i)=>pcm.set(p.subarray(0,n-i*1024),i*1024))
+let c={animal,id:start,sr,sec:n/sr,pcm,...features(a.map(x=>x[1]),sr)};classify(c);archive.unshift(c);clips.unshift(c);save('clips',c);count();say(c.label+' · confiance '+c.conf+' · groupe '+c.group)
+if(trial&&start>=trial.end&&start<=trial.end+5000)trial.answers.push({id:start,label:c.label,conf:c.conf,s:((start-trial.end)/1000).toFixed(2)})}
+function processAudio(e){
+if(!stream||playing)return
+let p=e.inputBuffer.getChannelData(0),dbv=10*Math.log10(p.reduce((a,x)=>a+x*x,0)/p.length)
+if(dbv>=threshold){if(!parts.length)start=Date.now();quiet=0}else if(!parts.length)return;else quiet++
+let f=new Float32Array(512);an.getFloatFrequencyData(f);parts.push([p.slice(),f])
+if(quiet*1024>=ctx.sampleRate*.13||parts.length*1024>=ctx.sampleRate*2)finish()}
+async function mic(){
+ctx??=new AudioContext();await ctx.resume();if(stream)return
+stream=await navigator.mediaDevices.getUserMedia({audio:{autoGainControl:false,noiseSuppression:false,echoCancellation:false}})
+let node=ctx.createMediaStreamSource(stream)
+filters=[];for(let [type,hz] of [['highpass',profile.low],['lowpass',profile.high]]){let b=ctx.createBiquadFilter();b.type=type;b.frequency.value=hz;b.Q.value=.707;filters.push(b);node=node.connect(b)}
+an=ctx.createAnalyser();an.fftSize=1024;an.smoothingTimeConstant=0;proc=ctx.createScriptProcessor(1024,1,1);proc.onaudioprocess=processAudio;node.connect(an).connect(proc).connect(ctx.destination)
+stream.getTracks()[0].onended=stop;$('mode').textContent='● En écoute';$('listen').textContent='■ Arrêter';$('empty').hidden=true;say(profile.name+' · '+profile.band+' · En écoute');tick()}
+function stop(){cancelAnimationFrame(animation);if(playing){playing.onended=null;playing.stop();playing=null}if(trial){trial=null;say('Mesure interrompue')}lock(false);stream?.getTracks().forEach(t=>t.stop());stream=null;proc?.disconnect();parts=[];quiet=0;$('mode').textContent='○ Micro coupé';$('listen').textContent='● Écouter'}
+document.onvisibilitychange=()=>{if(document.hidden)stop()}
+function fail(e){stop();say('Accès impossible. Vérifiez HTTPS, le micro et le stockage. '+e.name)}
+$('listen').onclick=async()=>{if(stream)return stop();if(!ready||busy)return;lock(true);try{await mic();if(document.hidden)stop()}catch(e){fail(e)}lock(false)}
+function reserve(alarm,duration){return new Promise((ok,no)=>{
+let s=table('limits'),r=s.get(1),notice=''
+s.transaction.onabort=()=>no(Error());s.transaction.oncomplete=()=>ok(notice)
+r.onsuccess=()=>{let a=r.result||{id:1,n:0,p:0,b:0},now=Date.now(),wait=Math.max(a.p,alarm?a.b:0)-now
+if(wait>0){notice='Pause '+(a.p>now?'obligatoire':'de sécurité')+' · encore '+Math.ceil(wait/1000)+' s';return}
+if(alarm)a.b=now+120000+duration
+if(++a.n>=15){a.n=0;a.p=now+600000+duration}s.put(a)}})}
+function summary(l){return l.name+' → '+(l.answers.map(a=>a.label+' ('+a.conf+') en '+a.s+' s').join(', ')||'aucun son en 5 s')}
+$('reply').onclick=async()=>{
+if(busy||!ready)return;lock(true);let c=chosen
+try{await mic();if(document.hidden)return stop()
+let sr=c?.sr||ctx.sampleRate,p=c?.pcm||Float32Array.from({length:Math.floor(.39*sr)},(_,i)=>profile.synth(i/sr,i/(sr*.39)))
+let b=ctx.createBuffer(1,p.length,sr);b.copyToChannel(p,0)
+let src=ctx.createBufferSource(),gain=ctx.createGain();gain.gain.value=Math.min(.7,volume/100);src.buffer=b;src.connect(gain).connect(ctx.destination)
+let notice=await reserve(c?.alarm,b.duration*1000)
+if(notice||!stream){lock(false);return say(notice)}
+parts=[];quiet=0;playing=src;say('Lecture en cours…')
+src.onended=()=>{playing=null;let l=trial={animal,id:Date.now(),end:Date.now(),name:c?.label||profile.sample,clip:c?.id||0,answers:[]}
+say('Recherche de sons pendant 5 secondes…')
+function done(){if(l!==trial)return;if(parts.length&&start<=l.end+5000&&Date.now()<l.end+7100)return setTimeout(done,50)
+trial=null;lock(false);historyRows.unshift(l);logs.unshift(l);save('logs',l);say(summary(l))}
+setTimeout(done,5000)}
+src.start()}catch(e){fail(e)}}
+function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+function wav(c){let n=c.pcm.length*2,v=new DataView(new ArrayBuffer(n+44))
+for(let [i,s] of [[0,'RIFF'],[8,'WAVEfmt '],[36,'data']])Array.from(s).forEach((x,j)=>v.setUint8(i+j,x.charCodeAt(0)))
+for(let [i,x] of [[4,n+36],[16,16],[24,c.sr],[28,c.sr*2],[40,n]])v.setUint32(i,x,true)
+for(let [i,x] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(i,x,true)
+c.pcm.forEach((x,i)=>v.setInt16(44+2*i,32767*Math.min(1,Math.max(-1,x)),true));download(new Blob([v],{type:'audio/wav'}),animal+'-'+c.id+'.wav')}
+function csv(){let rows=[['animal','date UTC','clip','joué','nombre','réponse','confiance','délai s','clip réponse']]
+for(let l of logs)for(let a of l.answers.length?l.answers:[{}])rows.push([profile.name,new Date(l.id).toISOString(),l.clip,l.name,l.answers.length,a.label,a.conf,a.s,a.id])
+download(new Blob(['\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/^\s*[=+@-]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n')],{type:'text/csv'}),'journal-'+animal+'.csv')}
+function show(i){
+let p=$('page');p.replaceChildren();$('title1').textContent=['Bibliothèque','Journal','Réglages','À propos'][i]
+function el(tag,text,parent=p){let x=document.createElement(tag);x.textContent=text;parent.append(x);return x}
+function btn(t,f,a){el('button',t,a).onclick=f}
+function choose(c){chosen=c;$('source').textContent='♫ '+(c?c.label+' · '+new Date(c.id).toLocaleTimeString():profile.sample)+' ▾';$('panel').close()}
+el('p',profile.icon+' '+profile.name+' · '+profile.band)
+if(!i){btn('Choisir · '+profile.sample,()=>choose());el('p','Choisissez un son puis touchez Répondre. Les corrections guident les prochaines estimations.')
+for(let c of clips){let a=el('article','',p);el('b',new Date(c.id).toLocaleString(),a);el('img','',a).src=c.thumb
+el('div','Groupe '+c.group+' · '+Math.round(c.hz)+' Hz · '+c.sec.toFixed(2)+' s',a)
+el('p',c.label+' · '+(c.fixed?'corrigé':'confiance '+c.conf)+(c.alarm?' · pause de 2 min':''),a)
+let s=el('select','',a);for(let t of ['Corriger…',...labels,'Renommer…'])el('option',t,s)
+s.onchange=()=>{if(!s.selectedIndex)return;let t=s.selectedIndex===labels.length+1?prompt('Nouvelle étiquette',c.label)?.trim():s.value;if(t){c.label=t.slice(0,55);c.fixed=true;c.alarm||=/alarm|grogn/i.test(t);save('clips',c);if(c===chosen)$('source').textContent='♫ '+c.label+' ▾'}show(0)}
+let row=el('div','',a);row.className='row';btn('Choisir',()=>choose(c),row);btn('↓ WAV',()=>wav(c),row)}}
+if(i===1){btn('↓ Exporter le CSV',csv);el('h3','Depuis l’ouverture')
+let m=new Map;for(let l of logs.filter(x=>x.id>=session)){let a=m.get(l.clip)||{name:l.name,n:0,h:0,total:0};a.n++;a.h+=Number(!!l.answers.length);a.total+=l.answers.length;m.set(l.clip,a)}
+for(let [id,a] of [...m].sort((a,b)=>b[1].h/b[1].n-a[1].h/a[1].n))el('article',a.name+(id?' · '+new Date(id).toLocaleTimeString():'')+' — '+a.h+'/'+a.n+' lectures suivies de sons ('+a.total+' sons)')
+if(!m.size)el('p','Aucune mesure terminée.')
+el('h3','Tous les échanges');for(let l of logs)el('article',new Date(l.id).toLocaleString()+' · '+summary(l))}
+if(i===2){for(let [name,min,max,v,unit,set] of [['Seuil',-80,-10,threshold,' dBFS',x=>threshold=x],['Volume',0,70,volume,' %',x=>volume=x]]){let a=el('label',''),t=el('b','',a),s=el('input','',a);Object.assign(s,{type:'range',min,max,value:v});s.oninput=()=>{set(+s.value);remember();t.textContent=name+' · '+s.value+unit};s.oninput()}
+el('p','Augmentez le seuil si le bruit déclenche trop de captures. Le volume du téléphone reste indépendant.')
+el('p','Une alarme ou un grognement impose 2 minutes entre ces lectures. Après 15 lectures, tous profils confondus, pause de 10 minutes. Limites locales à ce navigateur.')}
+if(i===3){el('h3','Ce que l’app sait faire');el('p','Repérer des sons dans la bande du profil choisi, comparer durée, fréquence, modulation et MFCC, puis utiliser vos corrections. Les clips restent sur cet appareil. Gardez l’écran actif.')
+el('h3','Ce qu’elle ne sait pas faire');el('p','Reconnaître automatiquement l’espèce, traduire un son ou prouver une réponse. Les catégories sont des hypothèses acoustiques non validées. La confiance est indicative. Un écho ou un autre animal peut être compté. Les sons fournis sont synthétiques.')
+el('p','Privilégiez l’écoute. Évitez les nids et les chiens inconnus. Arrêtez dès tout signe de dérangement. Exportez vos données avant d’effacer le stockage.')}
+if(!$('panel').open)$('panel').showModal()}
+if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>say('Mode hors ligne indisponible.'))
+</script></html>
