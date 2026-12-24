@@ -1,1 +1,24 @@
-# animal-noises
+# Faune Live
+
+[Application mobile](https://animal-noises.vercel.app/) en français. Le traitement est local. Le manifeste et le service worker permettent un rechargement hors ligne après installation. Pour le micro, servir en HTTPS ou sur localhost.
+
+## Essayer
+
+Dans Discussion, démarrer une session et garder la page visible. Les cinq premières secondes servent de point de comparaison. Le journal rapproche cette période des cinq secondes qui suivent la première lecture, avec la même exclusion initiale de 240 ms. Ce constat est descriptif. Le bruit, les échos, un second animal et la sélection du moment de lecture peuvent tous modifier les résultats.
+
+Dans Bibliothèque, corriger une étiquette ajoute un exemple local. La lecture automatique d’un clip personnel demande une autorisation distincte, réinitialisée lors d’une correction ou d’un import. Sauvegarder le fichier .faune dans un espace privé pour conserver les sons, les corrections et les journaux. Les données de site peuvent être effacées.
+
+## Méthode et limites
+
+L’application calcule localement une empreinte de 192 valeurs sur le PCM mono. Une FFT de 512 points avec fenêtre de Hann alimente 32 filtres triangulaires sur une échelle mel. Six segments temporels des trames actives sont agrégés et normalisés. Le score combine similarité cosinus (82 %), proximité de la fréquence dominante (13 %) et durée (5 %). La comparaison porte sur les exemples récents du profil. Les règles de rejet, les seuils et les niveaux de confiance sont heuristiques et non calibrés.
+
+Les corrections priment sur les classes initiales en cas de ressemblance suffisante. Les sons inconnus et alarmes sont exclus du choix automatique de clips personnels. Les légendes humoristiques sont des textes de fiction indépendants du classement. Aucun diagnostic, décodage de langage ou identification individuelle.
+
+## Références étudiées
+
+- [AVES et BirdAVES](https://github.com/earthspecies/aves) et [Earth Species Library](https://github.com/earthspecies/library) pour les représentations acoustiques et les jeux de données.
+- [bird-song](https://github.com/srivatsav-kannan/bird-song) pour la reconnaissance en ensemble ouvert.
+- [birdify](https://github.com/antonimarek/birdify) et [Bird-Song-Classification](https://github.com/AdityaDutt/Bird-Song-Classification) pour les spectrogrammes et comparaisons de sons.
+- [BarkVTrace](https://github.com/DuyPham72/BarkVTrace-AudioVisualAI-PyTorch) pour l’attribution audiovisuelle, hors du périmètre de cette application audio.
+
+Aucun poids BirdNET ou BirdAVES ni enregistrement de corpus externe intégré. Les exemples de serin sont des simulations générées avec Sound.
