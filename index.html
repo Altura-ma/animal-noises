@@ -78,6 +78,13 @@ body.live main{gap:7px}
 #result{cursor:pointer}
 .running #result{cursor:default}
 @media(max-height:740px){body.live #result{padding:6px 10px}body.live #plot{min-height:75px}}
+#labStart,#labAction{background:#bcfa70;color:#092119;width:100%;margin-bottom:10px}
+#labStop{background:#ffc2ac;color:#361d14;width:100%}
+#study h2{margin:0;font-size:22px}
+#study select{margin:12px 0}
+#study button[hidden],#study select[hidden]{display:none}
+#labReport{background:#17322d;padding:14px;border-radius:16px;margin-block:12px}
+#labReport p{margin:8px 0}
 </style>
 <main><header><strong><svg width="40" height="44" viewBox="0 0 48 48"><path fill="#bcfa70" d="M3 47Q11 32 9 18A16 16 0 0 1 40 14L32 19Q35 33 19 34Z"/><path fill="#fa815a" d="M32 13Q49 12 43 27L32 20Z"/><circle cx="26" cy="12" r="3"/><path d="M10 19Q20 29 32 22" fill="none" stroke="#092119" stroke-width="3"/></svg> Faune <em>Live</em></strong><button onclick="show(3)" aria-label="Informations">ⓘ</button></header>
 <div id="animals" role="group" aria-label="Animal"></div>
@@ -93,7 +100,14 @@ body.live main{gap:7px}
 <div id="manual" class="row"><button id="libraryPlay" onclick="show(0)">♫ Jouer un enregistrement</button><button id="listen">Écouter seul</button><button id="reply">Jouer une fois</button></div>
 <nav><button onclick="show(0)">Bibliothèque</button><button onclick="show(1)">Journal</button><button onclick="show(2)">Réglages</button></nav></main>
 <dialog id="panel"><header><strong id="title1"></strong><button onclick="panel.close()">Fermer</button></header><div id="page"></div></dialog>
-<dialog id="observe" aria-labelledby="question">
+<dialog id="study" aria-labelledby="studyTitle">
+<h2 id="studyTitle">Essai en deux sens</h2>
+<p id="progress" role="status"></p>
+<select hidden id="observed" aria-label="Contexte observé au premier cri"></select>
+<button hidden id="labAction">Valider mon observation</button>
+<button id="labStop">Arrêter</button>
+</dialog>
+<dialog id="observe"  aria-labelledby="question">
 <h2 id="question">Qu’as-tu remarqué ?</h2>
 <p id="played"></p><div id="signs" class="pads"></div>
 <p>Laisse-la choisir de s’approcher. Si elle se fige ou s’éloigne, arrête les essais.</p>
@@ -142,7 +156,129 @@ function joke(c){
  :['La tournée des réverbères est ouverte.','Service de surveillance des biscuits.','Le canapé exige une inspection.','La laisse a demandé à sortir.']
  return 'Parodie · fiction — '+lines[c.group%lines.length]
 }
-let lastClip=null
+let lastClip=null,study=null
+function labUI(message,collect=false,finished=false){
+ $('progress').textContent=message
+ $('observed').hidden=$('labAction').hidden=!collect
+ $('labStop').textContent=finished?'Voir les résultats':collect?'Passer sans noter':'Arrêter'
+}
+function labReport(el){
+ const area=el('section','');area.id='labReport'
+ const all=clips.filter(x=>x.experiment?.version===1)
+ const complete=all.filter(x=>x.experiment.done)
+ const marked=complete.filter(x=>x.experiment.observed)
+ const predicted=marked.filter(x=>x.experiment.predicted)
+ const good=predicted.filter(x=>x.experiment.predicted===x.experiment.observed)
+ el('b','Essais · '+complete.length+' terminés',area)
+ if(!all.length)el('p','Un premier cri déclenche au hasard un son ou un silence. Observe le contexte du cri, puis les 5 secondes suivantes. Un seul essai à la fois.',area)
+ else{
+  el('p','Contexte prédit avant annotation · '+(predicted.length?good.length+' sur '+predicted.length+' corrects':'aucune prédiction évaluée')+' · '+(marked.length-predicted.length)+' indéterminés · '+(complete.length-marked.length)+' sans annotation.',area)
+  for(const send of [true,false]){
+   const rows=complete.filter(c=>c.experiment.sound===send)
+   const hits=rows.filter(c=>c.experiment.replies.length)
+   el('div',(send?'Après le son':'Après le silence')+' · '+(rows.length?hits.length+' / '+rows.length+' avec vocalisation':'aucun essai'),area)
+  }
+  el('p',(all.length-complete.length)+' interrompus. Une détection peut venir d’un autre animal. Ces résultats ne prouvent pas une intention.',area)
+  const history=el('details','',area);el('summary','Détail des essais',history)
+  for(const c of all){
+   const t=c.experiment
+   el('p',stamp(c)+' · '+(t.done?(t.sound?'Son':'Silence')+' · '+t.replies.length+' détection(s) · prévu « '+(t.predicted||'indéterminé')+' » · observé « '+(t.observed||'non noté')+' »':'interrompu'),history)
+  }
+  const exportBtn=el('button','Exporter les essais CSV',area)
+  exportBtn.onclick=()=>{
+   const rows=[['date UTC','profil','terminé','condition','signal prévu','prédiction','observation','détections','délais en secondes']]
+   for(const c of all){
+    const t=c.experiment
+    rows.push([new Date(c.id).toISOString(),animal,t.done?'oui':'non',t.sound?'son':'silence',t.cue,t.predicted,t.observed,t.done?t.replies.length:'',t.replies.map(r=>r.delay).join(' / ')])
+   }
+   const data=rows.map(row=>row.map(v=>'"'+String(v??'').replace(/^\s*[=+@-]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n')
+   download(new Blob(['\ufeff'+data],{type:'text/csv'}),'essais-'+animal+'.csv')
+  }
+ }
+}
+function stopStudy(message){
+ const t=study;if(!t)return
+ study=null;clearTimeout(t.timeout);clearTimeout(t.timer)
+ stop()
+ if(message)labUI(message,false,true)
+}
+$('study').oncancel=e=>{e.preventDefault();$('labStop').click()}
+$('labStop').onclick=()=>{
+ stopStudy();$('study').close();show(4)
+}
+$('labAction').onclick=()=>{
+ const c=lastClip,t=c?.experiment
+ if(!t?.done||!$('observed').value)return
+ t.observed=c.scene=$('observed').value
+ if(!safe(c))c.autoOK=false
+ save('clips',c)
+ labUI('Contexte prédit avant ton choix · '+(t.predicted||'indéterminé')+'. Observation · '+t.observed+'. '+(t.sound?'Signal joué':'Silence témoin')+' · '+t.replies.length+' détection(s) en 5 s.',false,true)
+}
+async function startStudy(){
+ if(busy||!ready||study)return
+ if(!volume){$('panel').close();say('Choisis un volume faible mais audible.');return}
+ if(stream)stop()
+ if(emit)switchMode(false)
+ const t=study={phase:'waiting',index:orders[animal][0]}
+ $('panel').close();$('study').showModal();$('result').hidden=true
+ lock(true);labUI('Écoute pendant 30 s. Observe ce qui se passe au premier cri. N’incite pas l’animal à réagir.')
+ try{
+  await mic(epoch)
+  if(study!==t)return
+  if(!stream)return stopStudy('Micro indisponible.')
+  t.timeout=setTimeout(()=>stopStudy('Aucun essai terminé dans le temps imparti. Micro coupé.'),30000)
+ }catch{if(t===study)stopStudy('Micro indisponible. Vérifie son autorisation dans le navigateur.')}
+}
+function studyInput(c){
+ const t=study
+ if(c.alarm||/détresse|panique|stress/i.test(c.label)||infer(c).caution)return stopStudy('Arrêt par précaution · alerte ou agitation possible.')
+ if(!signal(c))return
+ if(t.phase==='waiting'){
+  const prediction=infer(c).name
+  t.c=c;t.phase='pause'
+  const exp=c.experiment={version:1,predicted:prediction,observed:'',done:false,sound:Math.random()<.5,cue:banks[animal][t.index][0],replies:[]}
+  save('clips',c)
+  clearTimeout(t.timeout);t.timeout=setTimeout(()=>stopStudy('Essai interrompu · pas de pause suffisante.'),20000)
+  labUI('Premier son enregistré. Garde en tête ce qui se passait à cet instant. Attente d’une pause…')
+  t.timer=setTimeout(()=>present(t),1200)
+ }else if(t.phase==='measure'&&c.id>=t.end+240&&c.id<=t.end+5000){
+  t.c.experiment.replies.push({id:c.id,delay:((c.id-t.end)/1000).toFixed(2)})
+ }
+}
+async function present(t){
+ if(t!==study)return
+ if(parts.length){t.timer=setTimeout(()=>present(t),250);return}
+ try{
+  const exp=t.c.experiment,sr=animal==='serin'?24000:ctx.sampleRate
+  const samples=synthetic(t.index,sr),buf=ctx.createBuffer(1,samples.length,sr)
+  if(exp.sound){
+   const blocked=await reserve(false,buf.duration*1000)
+   if(t!==study)return
+   if(blocked)return stopStudy(blocked)
+   buf.copyToChannel(samples,0)
+  }
+  if(document.hidden||!stream||parts.length)return stopStudy('Essai interrompu.')
+  const src=playing=ctx.createBufferSource(),gain=ctx.createGain()
+  gain.gain.value=Math.min(.7,volume/100);src.buffer=buf;src.connect(gain).connect(ctx.destination)
+  labUI('Essai en cours · reste immobile et silencieux.')
+  src.onended=()=>{
+   if(study!==t)return
+   playing=null;t.end=Date.now();muteUntil=t.end+240;t.phase='measure'
+   labUI('Observation pendant 5 secondes…')
+   function complete(){
+    if(t!==study)return
+    if(parts.length&&start<=t.end+5000&&Date.now()<t.end+7100){t.timer=setTimeout(complete,60);return}
+    exp.done=true;save('clips',t.c);stopStudy();lastClip=t.c
+    const input=$('observed');input.replaceChildren(new Option('Choisir une observation…',''))
+    for(const text of new Set([...optionsForProfile(),...clips.map(situation).filter(Boolean)]))input.add(new Option(text,text))
+    labUI('Micro coupé. Que se passait-il au premier cri, avant le signal ou le silence ?',true)
+   }
+   t.timer=setTimeout(complete,5000)
+  }
+  src.start()
+ }catch{if(study===t)stopStudy('Essai interrompu · lecture impossible.')}
+}
+
 const contexts={
  bird:['Au repos','Mange ou boit','Autre oiseau en vue','Un autre oiseau chante','Approche du perchoir','Déplacement ou envol','Personne à proximité','Bruit soudain','Fuite ou agitation'],
  dog:['Au repos','Mange ou boit','Chien visible dehors','Autre chien entendu','Approche d’une personne','Jeu','Préparation de sortie','Bruit soudain','Recul ou agitation']
@@ -177,6 +313,9 @@ function details(c){
  return inference
 }
 function decoder(target,el){
+ const launch=el('button','Lancer un essai',undefined);launch.id='labStart';launch.disabled=busy||!ready;launch.onclick=startStudy
+ el('div','Micro requis · 1 son au maximum. Reste à distance et arrête si l’animal s’agite.')
+ labReport(el)
  const annotated=clips.filter(x=>situation(x)).length
  const tally=el('b',annotated+' / '+clips.length+' sons avec contexte')
  if(!clips.length){
@@ -576,7 +715,7 @@ function finish(){
 let a=parts;parts=[];quiet=0;if(!a.length)return
 let sr=ctx.sampleRate,n=Math.min(sr*2,a.length*1024);if(n<sr*.2){if(animal!=='serin')return;n=Math.ceil(.2*sr)}
 let pcm=new Float32Array(n);a.forEach(([p],i)=>pcm.set(p.subarray(0,n-i*1024),i*1024))
-let c={animal,id:start,sr,sec:n/sr,pcm,...features(a.map(x=>x[1]),sr)};classify(c);archive.unshift(c);clips.unshift(c);save('clips',c);count();describe(c);say('Groupe '+c.group+' · Touche Décoder pour noter le contexte.')
+let c={animal,id:start,sr,sec:n/sr,pcm,...features(a.map(x=>x[1]),sr)};classify(c);archive.unshift(c);clips.unshift(c);save('clips',c);count();if(study){studyInput(c);return}describe(c);say('Groupe '+c.group+' · Touche Décoder pour noter le contexte.')
 if(trial&&start>=trial.end&&start<=trial.end+5000&&(!run||signal(c)))trial.answers.push({id:start,signal:signal(c),label:c.label,conf:c.conf,match:c.match,s:((start-trial.end)/1000).toFixed(2)})
 detected(c)}
 function processAudio(e){
@@ -604,7 +743,7 @@ let node=ctx.createMediaStreamSource(stream)
 filters=[];for(let [type,hz] of [['highpass',profile.low],['lowpass',profile.high]]){let b=ctx.createBiquadFilter();b.type=type;b.frequency.value=hz;b.Q.value=.707;filters.push(b);node=node.connect(b)}
 an=ctx.createAnalyser();an.fftSize=1024;an.smoothingTimeConstant=0;proc=ctx.createScriptProcessor(1024,1,1);proc.onaudioprocess=processAudio;node.connect(an).connect(proc).connect(ctx.destination)
 stream.getTracks()[0].onended=stop;$('mode').textContent='● En écoute';$('listen').textContent='■ Arrêter';$('empty').hidden=true;say(profile.name+' · '+profile.band+' · En écoute');tick()}
-function stop(){cancelAuto();document.body.classList.remove('live');if(animal==='serin'&&parts.length&&!playing)finish();epoch++;cancelAnimationFrame(animation);if(playing){playing.onended=null;playing.stop();playing=null}if(trial){trial=null;say('Mesure interrompue')}lock(false);stream?.getTracks().forEach(t=>t.stop());stream=null;proc?.disconnect();routeAudio('auto');parts=[];quiet=0;$('mode').textContent='○ Micro coupé';$('listen').textContent='Écouter seul'}
+function stop(){if(study)return stopStudy('Essai interrompu · micro coupé.');cancelAuto();document.body.classList.remove('live');if(animal==='serin'&&parts.length&&!playing)finish();epoch++;cancelAnimationFrame(animation);if(playing){playing.onended=null;playing.stop();playing=null}if(trial){trial=null;say('Mesure interrompue')}lock(false);stream?.getTracks().forEach(t=>t.stop());stream=null;proc?.disconnect();routeAudio('auto');parts=[];quiet=0;$('mode').textContent='○ Micro coupé';$('listen').textContent='Écouter seul'}
 document.onvisibilitychange=()=>{if(document.hidden){stop();say('En pause · micro coupé.')}};window.addEventListener('pagehide',stop)
 function fail(e){stop();say(emit?'Lecture impossible · '+e.name:'Micro indisponible. Passez en mode Émettre pour jouer sans micro.')}
 $('listen').onclick=async()=>{if(emit||run)return;if(stream){stop();hint();return}if(!ready||busy)return;let token=epoch;lock(true);try{await mic(token);if(token!==epoch)return;if(document.hidden)stop();lock(false)}catch(e){if(token===epoch)fail(e)}}
@@ -702,6 +841,7 @@ async function restore(file,status){
    if(end>file.size)throw Error()
    c.pcm=new Float32Array(await file.slice(pos,end).arrayBuffer())
    if(!c.pcm.every(Number.isFinite))throw Error()
+   if(c.experiment&&(!Array.isArray(c.experiment.replies)||!c.experiment.replies.every(r=>r&&typeof r.delay==='string')))delete c.experiment
    c.autoOK=false;c.alarm=!!c.alarm||/alarm|grogn/i.test(c.label)
    incoming.push(c);pos=end
   }
@@ -770,6 +910,7 @@ const edit=el('button',situation(c)?'Contexte · '+situation(c):'Noter le contex
 edit.className='note';edit.onclick=()=>{show(4,c);$('panel').scrollTop=0}
 let row=el('div','',a);row.className='row';btn(emit?'▶ Jouer':'Choisir',()=>{if(emit){$('panel').close();play(c)}else choose(c)},row);btn('↓ WAV',()=>wav(c),row)}}
 if(i===1){
+ labReport(el)
  const pairs=logs.filter(l=>l.automatic&&!l.solo&&Number.isInteger(l.baseline))
  el('h3','Avant et après le premier son')
  if(pairs.length){
