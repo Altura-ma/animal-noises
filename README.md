@@ -22,3 +22,9 @@ Les corrections priment sur les classes initiales en cas de ressemblance suffisa
 - [BarkVTrace](https://github.com/DuyPham72/BarkVTrace-AudioVisualAI-PyTorch) pour l’attribution audiovisuelle, hors du périmètre de cette application audio.
 
 Aucun poids BirdNET ou BirdAVES ni enregistrement de corpus externe intégré. Les exemples de serin sont des simulations générées avec Sound.
+
+## Décoder un contexte
+
+Dans Décoder, consigner un fait observable par extrait, y compris les moments de repos. L’application ne déduit ni le sexe ni l’identité d’un individu. Les observations sont partagées à l’intérieur du profil sélectionné. Les sauvegardes locales incluent le champ facultatif `scene`.
+
+Le décodeur écarte les captures à moins de 60 secondes du son étudié. Il conserve parmi les 80 dernières annotations éligibles les exemples à au moins 80 % de ressemblance, en privilégiant la meilleure correspondance entre observations distantes de moins de 60 secondes. Un contexte est proposé à partir de trois exemples concordants représentant au moins 75 % des exemples retenus. Les prédictions ne sont jamais réutilisées comme annotations. Les chiffres décrivent les exemples saisis, avec un risque de biais de sélection. Ces règles expérimentales ne constituent pas une traduction.

@@ -63,15 +63,30 @@ body:not(.emit) #check{display:none}
 #page meter{width:100%;height:22px;accent-color:#bcfa70}
 body.live main{gap:7px}
 @media(max-height:740px){body.live main{gap:4px}body.live #plot{min-height:84px}}
+#modes{gap:4px}#modes button{min-width:0;padding:7px 3px;font-size:16px}
+#decode{color:#bcfa70!important}
+#reading{color:#a5eae0;font-size:16px}
+#reading:empty{display:none}
+#lesson{background:#19352e;padding:14px;border-radius:16px;margin-block:12px}
+#lesson p{margin:8px 0}
+#lesson label{display:block;font-weight:650;margin-top:12px}
+#lesson select{margin-top:5px}
+#evidence{padding:10px 0}
+#evidence li{margin:6px 0}
+#evidence ul{padding-left:20px}
+#page button.note{color:#a5eae0}
+#result{cursor:pointer}
+.running #result{cursor:default}
+@media(max-height:740px){body.live #result{padding:6px 10px}body.live #plot{min-height:75px}}
 </style>
 <main><header><strong><svg width="40" height="44" viewBox="0 0 48 48"><path fill="#bcfa70" d="M3 47Q11 32 9 18A16 16 0 0 1 40 14L32 19Q35 33 19 34Z"/><path fill="#fa815a" d="M32 13Q49 12 43 27L32 20Z"/><circle cx="26" cy="12" r="3"/><path d="M10 19Q20 29 32 22" fill="none" stroke="#092119" stroke-width="3"/></svg> Faune <em>Live</em></strong><button onclick="show(3)" aria-label="Informations">ⓘ</button></header>
 <div id="animals" role="group" aria-label="Animal"></div>
-<div class="row" id="modes" role="group" aria-label="Mode"><button id="talk" aria-pressed="true">Discussion</button><button id="send" aria-pressed="false">Émettre</button></div>
+<div class="row" id="modes" role="group" aria-label="Mode"><button id="talk" aria-pressed="true">Discussion</button><button id="send" aria-pressed="false">Émettre</button><button id="decode" onclick="show(4)">Décoder</button></div>
 <div class="row"><b id="mode">○ Micro coupé</b><span id="counter">0 capture</span></div>
 <div id="micbar" aria-label="Niveau du micro"><div id="meter"></div></div><div id="plot"><canvas id="screen1" width="360" height="160"></canvas><div id="grid"><span>8 kHz</span><span>6</span><span>4</span><span>2</span><span>1</span></div><div id="empty"><svg width="150" height="80" id="wave"></svg><br>Prêt à écouter</div><button id="expand" aria-label="Agrandir ou réduire">⛶</button></div>
 <div id="guide" hidden><label for="level">Volume</label><input id="level" type="range" min="0" max="70"><output id="percent" for="level"></output><button id="check">Test audio</button></div>
 <div id="bank" class="pads" aria-label="Sons simulés"></div>
-<div id="result" hidden aria-live="polite"><b id="kind"></b><small id="score"></small><span id="joke"></span></div>
+<div id="result" hidden aria-live="polite"><b id="kind"></b><small id="score"></small><div id="reading"></div><span id="joke"></span></div>
 <div id="disk" role="alert" hidden>Stockage local en échec. Sauvegarde tes sons dans Bibliothèque avant de fermer.</div><div id="msg" role="status">Touchez Écouter pour détecter les cris autour de vous.</div>
 <button id="auto">Démarrer la discussion</button>
 <button id="source" onclick="show(0)">♫ Contact simulé ▾</button>
@@ -127,16 +142,117 @@ function joke(c){
  :['La tournée des réverbères est ouverte.','Service de surveillance des biscuits.','Le canapé exige une inspection.','La laisse a demandé à sortir.']
  return 'Parodie · fiction — '+lines[c.group%lines.length]
 }
+let lastClip=null
+const contexts={
+ bird:['Au repos','Mange ou boit','Autre oiseau en vue','Un autre oiseau chante','Approche du perchoir','Déplacement ou envol','Personne à proximité','Bruit soudain','Fuite ou agitation'],
+ dog:['Au repos','Mange ou boit','Chien visible dehors','Autre chien entendu','Approche d’une personne','Jeu','Préparation de sortie','Bruit soudain','Recul ou agitation']
+}
+function optionsForProfile(){return ['chien','akita'].includes(animal)?contexts.dog:contexts.bird}
+function situation(c){return typeof c.scene==='string'?c.scene.trim().slice(0,60):''}
+function stamp(c){return c.sourceTime?'Extrait '+c.sourceTime:new Date(c.id).toLocaleString('fr-FR')}
+function recentPattern(c){
+ if(c.sourceTime)return ''
+ const recent=clips.filter(x=>!x.sourceTime&&x.id<c.id&&c.id-x.id<=10000)
+ const similar=recent.filter(x=>similarity(c,x)>=.8)
+ return similar.length?'Motif entendu '+(similar.length+1)+' fois en 10 s':''
+}
+// One vote per minute-long episode. Never use a prediction as training data.
+function infer(c){
+ const refs=clips.filter(x=>situation(x)&&Math.abs(c.id-x.id)>=60000).slice(0,80)
+ const rows=refs.map(x=>({x,score:similarity(c,x)})).filter(a=>a.score>=.8).sort((a,b)=>b.score-a.score)
+ const kept=[]
+ for(const row of rows)if(kept.every(prev=>Math.abs(prev.x.id-row.x.id)>=60000))kept.push(row)
+ const counts=new Map()
+ for(const {x} of kept)counts.set(situation(x),(counts.get(situation(x))||0)+1)
+ const [first,second]=[...counts].sort((a,b)=>b[1]-a[1])
+ const n=kept.length,lead=first?.[1]||0
+ const stable=lead>=3&&lead/n>=.75&&lead-(second?.[1]||0)>=2
+ const name=stable?first[0]:''
+ const caution=kept.some(({x})=>/agitation|fuite|recul|panique|stress|détresse/i.test(situation(x)))
+ return {kept,name,caution,text:stable?'Contexte possible · '+name+' ('+lead+'/'+n+')':n>=3?'Contextes partagés · indéterminé':'Contexte indéterminé · '+n+'/3 exemples'}
+}
+function details(c){
+ const inference=infer(c),recent=recentPattern(c)
+ $('reading').textContent=[recent,inference.text].filter(Boolean).join(' · ')
+ return inference
+}
+function decoder(target,el){
+ const annotated=clips.filter(x=>situation(x)).length
+ const tally=el('b',annotated+' / '+clips.length+' sons avec contexte')
+ if(!clips.length){
+  el('h3','Commence par écouter')
+  el('p','Dans Discussion, touche Écouter seul. Quand un son est capté, reviens ici pour noter ce que tu as vu.')
+  return
+ }
+ const box=el('section','');box.id='lesson'
+ const pick=el('select','',box);pick.setAttribute('aria-label','Enregistrement')
+ for(const x of clips){
+  const o=el('option',(situation(x)?'✓ ':'')+stamp(x)+' · '+x.label+' · '+Math.round(x.hz)+' Hz',pick)
+  o.value=x.id
+ }
+ let c=target&&clips.includes(target)?target:clips[0]
+ pick.value=c.id
+ const image=el('img','',box);image.alt='Spectrogramme du son sélectionné'
+ const info=el('p','',box),pattern=el('b','',box)
+ const label=el('label','Que se passait-il à ce moment-là ?',box)
+ const field=el('select','',label);field.id='scene'
+ const note=el('div','',box);note.setAttribute('role','status')
+ const result=el('section','');result.id='evidence'
+ function render(){
+  image.src=c.thumb;info.textContent=c.label+' · '+(c.fixed?'corrigé':'confiance '+c.conf)+' · '+Math.round(c.hz)+' Hz'
+  pattern.textContent=recentPattern(c)
+  field.replaceChildren()
+  for(const name of new Set(['',...optionsForProfile(),...clips.map(situation).filter(Boolean).slice(0,80),situation(c)])){
+   const o=el('option',name||'Aucune observation',field);o.value=name
+  }
+  el('option','Ajouter un contexte…',field).value='__custom__'
+  field.value=situation(c)
+  result.replaceChildren()
+  const data=infer(c)
+  el('b',data.text,result)
+  if(data.kept.length){
+   el('p','Sons similaires annotés, y compris les contre-exemples',result)
+   const ul=el('ul','',result)
+   for(const a of data.kept)el('li',stamp(a.x)+' · '+situation(a.x)+' · '+Math.round(100*a.score)+' % de ressemblance',ul)
+  }
+  if(data.caution)el('p','Un épisode similaire a été associé à une agitation. Privilégie l’écoute.',result)
+ }
+ pick.onchange=()=>{c=clips.find(x=>x.id===Number(pick.value));note.textContent='';render()}
+ field.onchange=()=>{
+  let value=field.value
+  if(value==='__custom__'){
+   value=prompt('Note un fait observable, par exemple « un chien passe »')?.trim().slice(0,60)
+   if(!value||value==='__custom__'){field.value=situation(c);return}
+  }
+  c.scene=value
+  tally.textContent=clips.filter(x=>situation(x)).length+' / '+clips.length+' sons avec contexte'
+  if(!safe(c))c.autoOK=false
+  const tx=save('clips',c)
+  note.textContent='Enregistrement…'
+  tx.oncomplete=()=>note.textContent=value?'Observation enregistrée sur cet appareil.':'Observation retirée.'
+  tx.onabort=()=>{note.textContent='Échec de sauvegarde. Vérifie le stockage.';$('disk').hidden=false}
+  const opt=pick.selectedOptions[0];opt.textContent=(value?'✓ ':'')+opt.textContent.replace(/^✓ /,'')
+  render();if(lastClip&&clips.includes(lastClip))details(lastClip)
+ }
+ render()
+ el('p','Note aussi les fois où rien de particulier ne se passe. Les annotations concernent le profil entier, sans distinguer deux animaux du même profil.')
+ el('p','Le son sélectionné et les sons à moins d’une minute sont exclus. Parmi les 80 dernières annotations restantes, un exemple par minute au maximum est retenu à partir de 80 % de ressemblance. Il faut trois observations concordantes et au moins 75 % d’accord. Ces seuils sont expérimentaux.')
+ el('p','Une association décrit tes observations. Elle ne démontre ni une intention ni le sens d’un cri.')
+}
 function describe(c){
+ lastClip=c
+ const context=details(c)
+ if(run&&context.caution)run.caution=true
  $('result').hidden=false
  $('kind').textContent=c.label+' · confiance '+c.conf
  $('score').textContent=Math.round(c.hz)+' Hz · '+(c.match!=null?'Ressemblance '+c.match+' %':'Aucun exemple comparable')
  $('joke').textContent=parody?joke(c):''
 }
-function safe(c){return !c.alarm&&!/alar|grogn|stress|détresse|panique|inconnu|bruit|voix/i.test(c.label)}
+function safe(c){return !/agitation|fuite|recul|panique|stress|détresse/i.test(situation(c))&&!c.alarm&&!/alar|grogn|stress|détresse|panique|inconnu|bruit|voix/i.test(c.label)}
 
 const orders={serin:[0,1,3,2],perruche:[0,2,5,1],chien:[3,0,2],akita:[0,2,4,3]}
 function updateAuto(){
+ $('decode').disabled=!!run
  document.body.classList.toggle('running',!!run)
  $('auto').textContent=run?'■ Arrêter · '+run.n+' / '+run.max:emit?'▶︎ Série de 3 sons':'Démarrer la discussion'
  $('auto').disabled=!run&&busy
@@ -200,6 +316,7 @@ function signal(c){
 function detected(c){
  const r=run
  if(!r||emit)return
+ if(r.caution){r.halt=true;if(!trial)endAuto('Agitation déjà observée avec un son proche · arrêt par précaution.');return}
  if(c.alarm||/détresse|panique|stress/i.test(c.label)){
   r.halt=true
   if(!trial)endAuto('Alerte possible · discussion arrêtée par précaution.')
@@ -216,7 +333,7 @@ function detected(c){
 function advance(r,l){
  if(r!==run)return
  r.earliest=l.end+7500
- if(r.halt)return endAuto('Alerte possible · discussion arrêtée par précaution.')
+ if(r.halt)return endAuto(r.caution?'Agitation déjà observée · arrêt par précaution.':'Alerte possible · discussion arrêtée par précaution.')
  if(emit){
   if(r.n>=r.max)return endAuto('Série terminée · 3 sons joués sans micro.')
   return plan(r,5000,'Pause entre les sons')
@@ -339,7 +456,7 @@ $('talk').onclick=()=>switchMode(false)
 $('send').onclick=()=>switchMode(true)
 function selectAnimal(key){
  if(busy||key===animal)return
- $('result').hidden=true;animal=key;profile=profiles[key];labels=profile.labels;chosen=null
+ $('result').hidden=true;lastClip=null;animal=key;profile=profiles[key];labels=profile.labels;chosen=null
  let settings={}
  try{settings=JSON.parse(localStorage.getItem('faune.'+key))||{}}catch{}
  threshold=settings.threshold??-40;volume=settings.volume??(key==='akita'?25:key==='serin'?12:20)
@@ -362,7 +479,7 @@ function lock(value){busy=value||!!run;value=busy;updateAuto();for(let b of docu
 const request=indexedDB.open('krameri',1)
 request.onupgradeneeded=()=>['clips','logs','limits'].forEach(n=>request.result.createObjectStore(n,{keyPath:'id'}))
 function table(n){return db.transaction(n,'readwrite').objectStore(n)}
-function save(n,x){let s=table(n);s.put(x);s.transaction.onabort=()=>{$('disk').hidden=false}}
+function save(n,x){let s=table(n);s.put(x);s.transaction.onabort=()=>{$('disk').hidden=false};return s.transaction}
 request.onerror=()=>{$('disk').hidden=false;say('Stockage local indisponible.')}
 request.onsuccess=()=>{db=request.result;let r=table('clips').getAll();r.onsuccess=()=>{archive=r.result.reverse();refresh()};let l=table('logs').getAll();l.onsuccess=()=>{historyRows=l.result.reverse();refresh();ready=true}}
 function count(){$('counter').textContent=emit?'Sons simulés':clips.length+' capture'+(clips.length>1?'s':'')}
@@ -459,7 +576,7 @@ function finish(){
 let a=parts;parts=[];quiet=0;if(!a.length)return
 let sr=ctx.sampleRate,n=Math.min(sr*2,a.length*1024);if(n<sr*.2){if(animal!=='serin')return;n=Math.ceil(.2*sr)}
 let pcm=new Float32Array(n);a.forEach(([p],i)=>pcm.set(p.subarray(0,n-i*1024),i*1024))
-let c={animal,id:start,sr,sec:n/sr,pcm,...features(a.map(x=>x[1]),sr)};classify(c);archive.unshift(c);clips.unshift(c);save('clips',c);count();describe(c);say(c.label+' · confiance '+c.conf+' · groupe '+c.group)
+let c={animal,id:start,sr,sec:n/sr,pcm,...features(a.map(x=>x[1]),sr)};classify(c);archive.unshift(c);clips.unshift(c);save('clips',c);count();describe(c);say('Groupe '+c.group+' · Touche Décoder pour noter le contexte.')
 if(trial&&start>=trial.end&&start<=trial.end+5000&&(!run||signal(c)))trial.answers.push({id:start,signal:signal(c),label:c.label,conf:c.conf,match:c.match,s:((start-trial.end)/1000).toFixed(2)})
 detected(c)}
 function processAudio(e){
@@ -558,8 +675,8 @@ for(let [i,s] of [[0,'RIFF'],[8,'WAVEfmt '],[36,'data']])Array.from(s).forEach((
 for(let [i,x] of [[4,n+36],[16,16],[24,c.sr],[28,c.sr*2],[40,n]])v.setUint32(i,x,true)
 for(let [i,x] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(i,x,true)
 c.pcm.forEach((x,i)=>v.setInt16(44+2*i,32767*Math.min(1,Math.max(-1,x)),true));download(new Blob([v],{type:'audio/wav'}),animal+'-'+c.id+'.wav')}
-function csv(){let rows=[['animal','date UTC','clip','joué','nombre','réponse','confiance','délai s','clip réponse','mode','observation','sons avant','ressemblance %']]
-for(let l of logs)for(let a of l.answers.length?l.answers:[{}])rows.push([profile.name,new Date(l.id).toISOString(),l.clip,l.name,l.solo?'':l.answers.length,a.label,a.conf,a.s,a.id,l.solo?'Émettre':'Discussion',l.observation,l.baseline,a.match])
+function csv(){let rows=[['animal','date UTC','clip','joué','nombre','réponse','confiance','délai s','clip réponse','mode','observation','sons avant','ressemblance %','contexte observé']]
+for(let l of logs)for(let a of l.answers.length?l.answers:[{}])rows.push([profile.name,new Date(l.id).toISOString(),l.clip,l.name,l.solo?'':l.answers.length,a.label,a.conf,a.s,a.id,l.solo?'Émettre':'Discussion',l.observation,l.baseline,a.match,situation(clips.find(c=>c.id===a.id)||{})])
 download(new Blob(['\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/^\s*[=+@-]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n')],{type:'text/csv'}),'journal-'+animal+'.csv')}
 // Archive locale : en-tête JSON puis PCM des clips sans perte.
 function backup(){
@@ -608,12 +725,14 @@ async function restore(file,status){
   status.textContent=added.length+' enregistrement(s) et '+events.length+' échange(s) ajoutés. Les doublons ont été ignorés. Rouvre la bibliothèque pour les voir.'
  }catch{status.textContent='Import impossible. Vérifie le fichier .faune et l’espace disponible.'}
 }
-function show(i){if(run)return
-let p=$('page');p.replaceChildren();$('title1').textContent=['Bibliothèque','Journal','Réglages','À propos'][i]
+$('result').onclick=()=>{if(!run&&lastClip)show(4,lastClip)}
+function show(i,target){if(run)return
+let p=$('page');p.replaceChildren();$('title1').textContent=['Bibliothèque','Journal','Réglages','À propos','Décoder'][i]
 function el(tag,text,parent=p){let x=document.createElement(tag);x.textContent=text;parent.append(x);return x}
 function btn(t,f,a){el('button',t,a).onclick=f}
 function choose(c){chosen=c;$('source').textContent='♫ '+(c?c.label+' · '+new Date(c.id).toLocaleTimeString():profile.sample)+' ▾';$('panel').close()}
 el('p',profile.icon+' '+profile.name+' · '+profile.band)
+if(i===4)decoder(target,el)
 if(!i){
  const area=el('section','');area.id='backups'
  el('b','Sauvegarde · tous les profils',area)
@@ -647,6 +766,8 @@ if(safe(c)){
 }
 let s=el('select','',a);for(let t of ['Corriger…',...labels,'Renommer…'])el('option',t,s)
 s.onchange=()=>{if(!s.selectedIndex)return;let t=s.selectedIndex===labels.length+1?prompt('Nouvelle étiquette',c.label)?.trim():s.value;if(t){c.label=t.slice(0,55);c.fixed=true;c.autoOK=false;c.alarm||=/alarm|grogn/i.test(t);save('clips',c);if(c===chosen)$('source').textContent='♫ '+c.label+' ▾'}show(0)}
+const edit=el('button',situation(c)?'Contexte · '+situation(c):'Noter le contexte',a)
+edit.className='note';edit.onclick=()=>{show(4,c);$('panel').scrollTop=0}
 let row=el('div','',a);row.className='row';btn(emit?'▶ Jouer':'Choisir',()=>{if(emit){$('panel').close();play(c)}else choose(c)},row);btn('↓ WAV',()=>wav(c),row)}}
 if(i===1){
  const pairs=logs.filter(l=>l.automatic&&!l.solo&&Number.isInteger(l.baseline))
@@ -673,6 +794,7 @@ if(!m.size)el('p','Aucune mesure terminée.')
 el('h3','Tous les échanges');for(let l of logs){let line=el('article',new Date(l.id).toLocaleString()+' · '+summary(l))
  for(const a of l.answers){
   const c=clips.find(x=>x.id===a.id)
+  if(c&&situation(c))el('p','Observation · '+situation(c),line)
   if(c&&parody&&joke(c))el('p',joke(c),line).className='parody'
  }
  if(animal==='akita')btn(l.observation?'Modifier':'Noter',()=>observe(l,true),line)}}
